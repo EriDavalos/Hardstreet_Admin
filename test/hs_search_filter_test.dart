@@ -15,6 +15,7 @@ class _Host extends StatefulWidget {
 class _HostState extends State<_Host> {
   String _query = '';
   String _role = '';
+  int _refreshes = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -56,9 +57,11 @@ class _HostState extends State<_Host> {
               ],
               selected: {'role': _role},
               onApply: (f) => setState(() => _role = f['role'] ?? ''),
+              onRefresh: () => setState(() => _refreshes++),
             ),
             const SizedBox(height: 10),
             Text('consulta:$_query|rol:$_role'),
+            Text('recargas:$_refreshes'),
           ],
         ),
       ),
@@ -99,12 +102,24 @@ void main() {
 
     expect(find.text('consulta:ana|rol:Admin'), findsOneWidget);
     // El filtro activo se ve como píldora removible, sin abrir el modal.
-    expect(find.text('Admin'), findsOneWidget);
+    expect(find.text('Rol: Admin'), findsOneWidget);
     expect(find.text('Limpiar filtros'), findsNothing);
 
     await tester.tap(find.byTooltip('Quitar filtro'));
     await tester.pumpAndSettle();
     expect(find.text('consulta:ana|rol:'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('el botón de recarga está junto al buscador y avisa al módulo', (
+    tester,
+  ) async {
+    await _pump(tester);
+
+    expect(find.byKey(const ValueKey('hs-refresh-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hs-refresh-button')));
+    await tester.pump();
+    expect(find.text('recargas:1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

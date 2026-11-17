@@ -1627,6 +1627,8 @@ class _ClientDashboardPageState extends State<ClientDashboardPage> {
         HsSearchFilterBar(
           hint: 'Buscar un servicio…',
           initial: _serviceQuery,
+          onRefresh: _load,
+          refreshing: _loading,
           onChanged: (v) => setState(() => _serviceQuery = v),
           groups: [
             HsFilterGroup(

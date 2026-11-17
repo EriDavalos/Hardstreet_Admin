@@ -234,6 +234,8 @@ class _RolesPageState extends State<RolesPage> {
           HsSearchFilterBar(
             hint: 'Buscar rol por nombre…',
             initial: _query,
+            onRefresh: _reload,
+            refreshing: _loading,
             onChanged: (v) => setState(() {
               _query = v;
               _page = 1;

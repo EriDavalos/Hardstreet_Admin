@@ -872,6 +872,8 @@ class _PackagesPageState extends State<PackagesPage> {
         HsSearchFilterBar(
           hint: 'Buscar por categoría o paquete…',
           initial: _query,
+          onRefresh: _reload,
+          refreshing: _loading,
           onChanged: (v) => setState(() {
             _query = v;
             _page = 1;
@@ -948,6 +950,8 @@ class _PackagesPageState extends State<PackagesPage> {
         HsSearchFilterBar(
           hint: 'Buscar por nombre, descripción o categoría…',
           initial: _query,
+          onRefresh: _reload,
+          refreshing: _loading,
           onChanged: (v) => setState(() {
             _query = v;
             _page = 1;
@@ -2197,16 +2201,15 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
 
   /// ¿El paquete sale en la WEB? (switch "Público")
   bool _isPublic = true;
-  final Set<int> _serviceIds = {};
+
+  /// Servicios incluidos, EN EL ORDEN en que se muestran en la web.
+  final List<int> _serviceIds = [];
   bool _saving = false;
   String? _error;
 
   /// Catálogo de servicios EDITABLE desde el diálogo (se puede agregar uno
   /// nuevo sin salir a la pestaña Servicios).
   late List<Map<String, dynamic>> _services;
-
-  /// Filtro de la pestaña Servicios.
-  final TextEditingController _serviceQuery = TextEditingController();
 
   /// Pestaña del diálogo: 0 = Datos, 1 = Servicios (como el administrador).
   int _tab = 0;
@@ -2243,7 +2246,7 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
     _isPublic = p['isPublic'] != false;
     for (final id in ((p['serviceIds'] as List?) ?? const [])) {
       final v = (id as num?)?.toInt();
-      if (v != null) _serviceIds.add(v);
+      if (v != null && !_serviceIds.contains(v)) _serviceIds.add(v);
     }
     _services = List.of(widget.services);
   }
@@ -2255,7 +2258,6 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
     _description.dispose();
     _price.dispose();
     _urlImage.dispose();
-    _serviceQuery.dispose();
     _fieldsScroll.dispose();
     super.dispose();
   }
@@ -2278,7 +2280,7 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
   }
 
   /// Abre el diálogo de NUEVO servicio y, al crearlo, refresca el catálogo y
-  /// deja seleccionado el servicio recién agregado.
+  /// lo agrega AL FINAL de la lista del paquete.
   Future<void> _addService() async {
     final created = await showDialog<bool>(
       context: context,
@@ -2294,12 +2296,35 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
         _services = list;
         for (final s in list) {
           final id = (s['id'] as num).toInt();
-          if (!before.contains(id)) _serviceIds.add(id);
+          if (!before.contains(id) && !_serviceIds.contains(id)) {
+            _serviceIds.add(id);
+          }
         }
       });
     } catch (_) {
       // Sin catálogo actualizado el diálogo sigue siendo utilizable.
     }
+  }
+
+  /// Busca un servicio del catálogo por id (para pintar nombre e icono).
+  Map<String, dynamic>? _serviceById(int id) {
+    for (final s in _services) {
+      if ((s['id'] as num?)?.toInt() == id) return s;
+    }
+    return null;
+  }
+
+  /// Mueve el servicio de `oldIndex` a `newIndex`; `onReorderItem` ya entrega
+  /// el índice final (sin el hueco que deja el elemento al quitarlo).
+  void _reorderService(int oldIndex, int newIndex) {
+    setState(() {
+      final id = _serviceIds.removeAt(oldIndex);
+      _serviceIds.insert(newIndex, id);
+    });
+  }
+
+  void _removeService(int id) {
+    setState(() => _serviceIds.remove(id));
   }
 
   String _tierName(int? id) {
@@ -2349,7 +2374,7 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
       'is_extern': _isExtern,
       'is_public': _isPublic,
       'url_image': _urlImage.text.trim(),
-      'serviceIds': _serviceIds.toList(growable: false),
+      'serviceIds': List<int>.of(_serviceIds),
     };
     try {
       if (_editing) {
@@ -2857,11 +2882,13 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
   /// la vista previa sea la de verdad (tier, categoría, servicios y foto).
   Map<String, dynamic> _previewPkg() {
     final name = _name.text.trim();
-    final services = <String>[
-      for (final s in _services)
-        if (_serviceIds.contains((s['id'] as num?)?.toInt()))
-          (s['name'] ?? '').toString().trim(),
-    ].where((s) => s.isNotEmpty).toList();
+    // En el MISMO orden de la lista: es el que verá la web.
+    final services = <String>[];
+    for (final id in _serviceIds) {
+      final s = _serviceById(id);
+      final name = (s?['name'] ?? '').toString().trim();
+      if (name.isNotEmpty) services.add(name);
+    }
     return {
       'id': (widget.pkg?['id'] as num?)?.toInt() ?? 0,
       'name': name.isEmpty ? 'Nombre del paquete' : name,
@@ -2872,7 +2899,7 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
       'tierName': _tierName(_tierId),
       'categoryName': _categoryName(_categoryId),
       'serviceNames': services,
-      'serviceIds': _serviceIds.toList(),
+      'serviceIds': List<int>.of(_serviceIds),
       'tierId': _tierId,
       'categoryId': _categoryId,
       'urlImage': _urlImage.text.trim(),
@@ -2938,17 +2965,10 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
     );
   }
 
-  /// Contenido de la pestaña Servicios: buscador + AGREGAR servicio + lista
-  /// seleccionable. El "Agregar" crea un servicio del catálogo sin salir.
+  /// Contenido de la pestaña Servicios: los servicios DEL PAQUETE, en su
+  /// orden. Se agregan creándolos con "Agregar servicio" y se ordenan
+  /// arrastrando el asa de cada fila.
   Widget _servicesSection(ColorScheme scheme) {
-    final q = _serviceQuery.text.trim().toLowerCase();
-    final list = q.isEmpty
-        ? _services
-        : _services.where((s) {
-            final hay = '${s['name'] ?? ''} ${s['description'] ?? ''}'
-                .toLowerCase();
-            return hay.contains(q);
-          }).toList();
     return FormSection(
       label: 'Servicios incluidos',
       child: Column(
@@ -2957,30 +2977,10 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _serviceQuery,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: 'Buscar servicio…',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: _addService,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Agregar'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
                 child: Text(
-                  '${_serviceIds.length} de ${_services.length} seleccionados',
+                  _serviceIds.isEmpty
+                      ? 'Sin servicios en el paquete'
+                      : '${_serviceIds.length} ${_serviceIds.length == 1 ? 'servicio' : 'servicios'} · arrastra para ordenar',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
@@ -2989,139 +2989,177 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
                   ),
                 ),
               ),
-              if (_serviceIds.isNotEmpty)
-                TextButton(
-                  onPressed: () => setState(() => _serviceIds.clear()),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    minimumSize: Size.zero,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                  ),
-                  child: const Text(
-                    'Limpiar',
-                    style: TextStyle(fontSize: 11.5),
-                  ),
-                ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: _saving ? null : _addService,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Agregar servicio'),
+              ),
             ],
           ),
-          const SizedBox(height: 6),
-          if (_services.isEmpty)
-            Text(
-              'No hay servicios registrados. Usa "Agregar" para crear el '
-              'primero.',
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-            )
-          else if (list.isEmpty)
-            Text(
-              'Ningún servicio coincide con "$q".',
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          const SizedBox(height: 10),
+          if (_serviceIds.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: .25),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: .45),
+                ),
+              ),
+              child: Text(
+                'Este paquete todavía no incluye servicios. Usa '
+                '"Agregar servicio" para crear el primero.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
             )
           else
-            // Column (no ListView): el diálogo mide intrínsecos y un viewport
-            // shrink-wrap los rechaza.
-            for (final s in list) _servicePickRow(s, scheme),
+            ReorderableListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              itemCount: _serviceIds.length,
+              onReorderItem: _reorderService,
+              proxyDecorator: (child, index, animation) => Material(
+                elevation: 6,
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                child: child,
+              ),
+              itemBuilder: (context, i) {
+                final id = _serviceIds[i];
+                final s = _serviceById(id);
+                return _ServiceOrderTile(
+                  key: ValueKey('package-service-$id'),
+                  index: i,
+                  icon: serviceIconOf((s?['icon'] ?? '').toString()),
+                  name: (s?['name'] ?? 'Servicio #$id').toString(),
+                  description: (s?['description'] ?? '').toString(),
+                  onRemove: () => _removeService(id),
+                );
+              },
+            ),
         ],
       ),
     );
   }
+}
 
-  /// Fila de la lista de servicios de la pestaña: una tarjeta VISUAL con
-  /// icono, nombre, descripción y un check a la derecha.
-  Widget _servicePickRow(Map<String, dynamic> s, ColorScheme scheme) {
-    final id = (s['id'] as num).toInt();
-    final selected = _serviceIds.contains(id);
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () {
-        setState(() {
-          if (!_serviceIds.add(id)) _serviceIds.remove(id);
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.brand.withValues(alpha: .10)
-              : scheme.surfaceContainerHighest.withValues(alpha: .25),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected
-                ? AppColors.brand.withValues(alpha: .60)
-                : scheme.outlineVariant.withValues(alpha: .45),
-            width: selected ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: (selected ? AppColors.brand : scheme.onSurfaceVariant)
-                    .withValues(alpha: selected ? .16 : .10),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Icon(
-                serviceIconOf((s['icon'] ?? '').toString()),
-                size: 19,
-                color: selected ? AppColors.brand : scheme.onSurfaceVariant,
+/// Fila de un servicio DEL PAQUETE: número de orden, icono, nombre y el asa
+/// para arrastrarlo. El botón de la derecha lo quita del paquete.
+class _ServiceOrderTile extends StatelessWidget {
+  const _ServiceOrderTile({
+    super.key,
+    required this.index,
+    required this.icon,
+    required this.name,
+    required this.description,
+    required this.onRemove,
+  });
+
+  final int index;
+  final IconData icon;
+  final String name;
+  final String description;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: .25),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .45)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.brand.withValues(alpha: .10),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              '${index + 1}',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: AppColors.brand,
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    (s['name'] ?? 'Servicio').toString(),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
+          ),
+          const SizedBox(width: 9),
+          Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.brand.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 18, color: AppColors.brand),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
                   ),
-                  if ((s['description'] ?? '').toString().trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        (s['description'] ?? '').toString(),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.25,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                ),
+                if (description.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.25,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-            const SizedBox(width: 8),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: selected ? AppColors.brand : Colors.transparent,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? AppColors.brand : scheme.outlineVariant,
-                  width: 1.5,
+          ),
+          IconButton(
+            onPressed: onRemove,
+            tooltip: 'Quitar del paquete',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.close, size: 18, color: scheme.onSurfaceVariant),
+          ),
+          ReorderableDragStartListener(
+            index: index,
+            child: Tooltip(
+              message: 'Arrastrar para ordenar',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Icon(
+                  Icons.drag_indicator_rounded,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-              child: selected
-                  ? const Icon(Icons.check, size: 15, color: Colors.white)
-                  : null,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

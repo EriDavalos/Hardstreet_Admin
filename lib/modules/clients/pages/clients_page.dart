@@ -370,6 +370,8 @@ class _ClientsPageState extends State<ClientsPage> {
             hint: 'Buscar por nombre, correo o teléfono…',
             onChanged: _search,
             initial: _query,
+            onRefresh: () => _reload(),
+            refreshing: _loading,
             groups: _filterGroups,
             selected: {'packages': _pkgFilter},
             onApply: (filters) {

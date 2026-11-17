@@ -72,6 +72,8 @@ class HsSearchFilterBar extends StatefulWidget {
     this.enabled = true,
     this.trailing,
     this.initial = '',
+    this.onRefresh,
+    this.refreshing = false,
   });
 
   final String hint;
@@ -97,6 +99,12 @@ class HsSearchFilterBar extends StatefulWidget {
 
   /// Texto inicial cuando no hay [controller].
   final String initial;
+
+  /// Recarga el listado. Si es null, no se dibuja el botón.
+  final VoidCallback? onRefresh;
+
+  /// El listado se está recargando: el botón muestra un girador y se bloquea.
+  final bool refreshing;
 
   @override
   State<HsSearchFilterBar> createState() => _HsSearchFilterBarState();
@@ -194,6 +202,14 @@ class _HsSearchFilterBarState extends State<HsSearchFilterBar> {
                 ),
               ),
             ),
+            if (widget.onRefresh != null) ...[
+              const SizedBox(width: 8),
+              HsRefreshButton(
+                onTap: widget.onRefresh!,
+                busy: widget.refreshing,
+                enabled: widget.enabled,
+              ),
+            ],
             if (widget.trailing != null) ...[
               const SizedBox(width: 8),
               widget.trailing!,
@@ -210,7 +226,9 @@ class _HsSearchFilterBarState extends State<HsSearchFilterBar> {
               for (final group in widget.groups)
                 if ((widget.selected[group.id] ?? '').trim().isNotEmpty)
                   _ActiveFilterPill(
-                    label: _labelOf(group, widget.selected[group.id]!),
+                    label:
+                        '${group.title}: '
+                        '${_labelOf(group, widget.selected[group.id]!)}',
                     color: group.options
                         .firstWhere(
                           (o) => o.value == widget.selected[group.id],
@@ -247,6 +265,66 @@ class _HsSearchFilterBarState extends State<HsSearchFilterBar> {
       if (o.value == value) return o.label;
     }
     return value;
+  }
+}
+
+/// Botón cuadrado de RECARGA del listado (mismo formato que el de filtros).
+///
+/// Vive aquí para que cualquier módulo con barra de búsqueda lo use igual: la
+/// recarga queda pegada al buscador y no perdida en la cabecera.
+class HsRefreshButton extends StatelessWidget {
+  const HsRefreshButton({
+    super.key,
+    required this.onTap,
+    this.busy = false,
+    this.enabled = true,
+    this.tooltip = 'Recargar',
+  });
+
+  final VoidCallback onTap;
+  final bool busy;
+  final bool enabled;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: busy ? 'Recargando…' : tooltip,
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: .45),
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          key: const ValueKey('hs-refresh-button'),
+          borderRadius: BorderRadius.circular(11),
+          onTap: enabled && !busy ? onTap : null,
+          child: Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: .55),
+              ),
+            ),
+            child: busy
+                ? const SizedBox(
+                    width: 17,
+                    height: 17,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    Icons.refresh_rounded,
+                    size: 21,
+                    color: enabled
+                        ? scheme.onSurfaceVariant
+                        : scheme.onSurfaceVariant.withValues(alpha: .4),
+                  ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -422,17 +500,23 @@ class _HsFilterDialogState extends State<HsFilterDialog> {
             child: Icon(Icons.tune_rounded, size: 19, color: AppColors.brand),
           ),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'Filtros',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                 ),
                 Text(
-                  'Elige cómo quieres ver el listado',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
+                  _count == 0
+                      ? 'Elige cómo quieres ver el listado'
+                      : '$_count filtro${_count == 1 ? '' : 's'} '
+                            'activo${_count == 1 ? '' : 's'}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
@@ -489,9 +573,11 @@ class _HsFilterDialogState extends State<HsFilterDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => setState(() {
-            _draft = {for (final g in widget.groups) g.id: ''};
-          }),
+          onPressed: _count == 0
+              ? null
+              : () => setState(() {
+                  _draft = {for (final g in widget.groups) g.id: ''};
+                }),
           child: const Text('Limpiar'),
         ),
         const SizedBox(width: 4),

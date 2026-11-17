@@ -11,6 +11,7 @@ import 'package:hardstreet_admin/modules/notes/models/note_model.dart';
 import 'package:hardstreet_admin/modules/notes/models/note_selection.dart';
 import 'package:hardstreet_admin/app/theme.dart';
 import 'package:hardstreet_admin/widgets/confirm_dialog.dart';
+import 'package:hardstreet_admin/widgets/hs_search_filter.dart';
 
 // ==================================================================
 // MÓDULO NOTAS (estilo Samsung Notes)
@@ -349,23 +350,33 @@ class _NotesPageState extends State<NotesPage> {
             ],
           ),
           const SizedBox(height: 14),
-          TextField(
-            onChanged: (v) => setState(() => _query = v),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Buscar notas',
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest.withValues(alpha: .32),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Buscar notas',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    filled: true,
+                    fillColor: scheme.surfaceContainerHighest.withValues(
+                      alpha: .32,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(13),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
               ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(13),
-                borderSide: BorderSide.none,
-              ),
-            ),
+              const SizedBox(width: 8),
+              HsRefreshButton(onTap: _load, busy: _loading),
+            ],
           ),
           const SizedBox(height: 12),
           Expanded(child: _listBody(context, _visible)),

@@ -339,6 +339,8 @@ class _UsersPageState extends State<UsersPage> {
             hint: 'Buscar por nombre, correo o rol…',
             onChanged: _search,
             initial: _query,
+            onRefresh: () => _reload(),
+            refreshing: _loading,
             groups: _filterGroups,
             selected: {'role': _roleFilter},
             onApply: (filters) {

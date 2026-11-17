@@ -331,6 +331,8 @@ class _ActivityPageState extends State<ActivityPage> {
             hint: 'Buscar por usuario, módulo o descripción…',
             onChanged: _search,
             initial: _query,
+            onRefresh: () => _reload(),
+            refreshing: _loading,
             groups: _filterGroups,
             selected: {'action': _action, 'module': _module},
             onApply: (filters) {

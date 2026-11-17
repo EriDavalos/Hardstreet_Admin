@@ -218,6 +218,18 @@ Future<void> _openForm(WidgetTester tester) async {
   await _tap(tester, find.text('Nuevo paquete'));
 }
 
+/// Crea un servicio desde la pestaña Servicios del paquete y espera a que
+/// quede agregado al final de la lista.
+Future<void> _addServiceNamed(WidgetTester tester, String name) async {
+  await _tap(tester, find.text('Agregar servicio'));
+  await tester.enterText(
+    find.widgetWithText(TextField, 'Nombre del servicio'),
+    name,
+  );
+  await _tap(tester, find.text('Crear servicio'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('el diálogo de paquete tiene pestañas Datos y Servicios', (
     tester,
@@ -231,19 +243,15 @@ void main() {
     expect(find.text('Datos'), findsOneWidget);
     expect(find.text('Servicios'), findsOneWidget);
 
-    // La pestaña Servicios lista el catálogo como en el administrador.
+    // La pestaña Servicios ya NO lista el catálogo para seleccionar: parte
+    // vacía y se llena creando servicios con "Agregar servicio".
     await _tap(tester, find.text('Servicios'));
-    expect(find.text('Cobertura'), findsOneWidget);
-    expect(find.text('Álbum'), findsOneWidget);
-    expect(find.text('0 de 2 seleccionados'), findsOneWidget);
-
-    await _tap(tester, find.text('Cobertura'));
-    expect(find.text('1 de 2 seleccionados'), findsOneWidget);
-    // El contador también se marca en la pestaña.
-    expect(find.text('1'), findsWidgets);
+    expect(find.text('Sin servicios en el paquete'), findsOneWidget);
+    expect(find.text('Agregar servicio'), findsOneWidget);
+    expect(find.text('Cobertura'), findsNothing);
   });
 
-  testWidgets('crear paquete manda los servicios seleccionados', (
+  testWidgets('crear paquete manda los servicios en el orden de la lista', (
     tester,
   ) async {
     final posts = <Map<String, dynamic>>[];
@@ -265,17 +273,34 @@ void main() {
     // Visibilidad en la web: se apaga desde "Público".
     await _tap(tester, find.text('Público (visible en la web)'));
 
-    // Servicios: los dos incluidos.
+    // Servicios: se AGREGAN creándolos (el catálogo mock les da id 3 y 4).
     await _tap(tester, find.text('Servicios'));
-    await _tap(tester, find.text('Cobertura'));
-    await _tap(tester, find.text('Álbum'));
+    await _addServiceNamed(tester, 'Cobertura Plus');
+    await _addServiceNamed(tester, 'Álbum Plus');
+    expect(find.text('2 servicios · arrastra para ordenar'), findsOneWidget);
+
+    // Se ordena arrastrando el asa de la primera fila una posición abajo.
+    final handle = find.byIcon(Icons.drag_indicator_rounded).first;
+    await tester.ensureVisible(handle);
+    final gesture = await tester.startGesture(tester.getCenter(handle));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.moveBy(const Offset(0, 50));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.moveBy(const Offset(0, 50));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
     await _tap(tester, find.text('Crear paquete'));
 
     final create = posts.where((p) => p['name'] == 'Boda Full').toList();
     expect(create, hasLength(1));
     expect(create.first['id_tier'], 2);
     expect(create.first['id_package_category'], 7);
-    expect((create.first['serviceIds'] as List).toList(), [1, 2]);
+    expect((create.first['serviceIds'] as List).toList(), [
+      4,
+      3,
+    ], reason: 'el orden de la lista es el que se guarda');
     expect(
       create.first['is_public'],
       isFalse,
@@ -383,21 +408,21 @@ void main() {
 
     // Agregar un servicio nuevo sin salir de la personalización.
     await _tap(tester, find.text('Servicios'));
-    await _tap(tester, find.text('Agregar'));
+    await _tap(tester, find.text('Agregar servicio'));
     await tester.enterText(
       find.widgetWithText(TextField, 'Nombre del servicio'),
       'Dron 4K',
     );
     await _tap(tester, find.text('Crear servicio'));
 
-    // El servicio entra al catálogo y queda seleccionado automáticamente (se
-    // ve en la lista Y en la vista previa, que ya lo incluye).
+    // El servicio entra al paquete al final (se ve en la lista Y en la vista
+    // previa, que ya lo incluye).
     expect(
       find.text('Dron 4K'),
       findsNWidgets(2),
-      reason: 'lista de servicios + tarjeta de la vista previa ',
+      reason: 'lista de servicios + tarjeta de la vista previa',
     );
-    expect(find.text('1 de 2 seleccionados'), findsOneWidget);
+    expect(find.text('1 servicio · arrastra para ordenar'), findsOneWidget);
     expect(catalog.any((s) => s['name'] == 'Dron 4K'), isTrue);
   });
 }

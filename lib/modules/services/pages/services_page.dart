@@ -288,6 +288,8 @@ class _ServicesPageState extends State<ServicesPage> {
             hint: 'Buscar por nombre o descripción…',
             onChanged: _search,
             initial: _query,
+            onRefresh: () => _reload(),
+            refreshing: _loading,
             enabled: !_loading || _query.isNotEmpty,
             groups: _filterGroups,
             selected: {'link': _linkFilter},

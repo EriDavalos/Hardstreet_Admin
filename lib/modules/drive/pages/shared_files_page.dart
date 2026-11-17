@@ -1366,6 +1366,8 @@ class _SharedFilesPageState extends State<SharedFilesPage> {
                 HsSearchFilterBar(
                   hint: 'Buscar carpeta o persona',
                   controller: _searchController,
+                  onRefresh: _load,
+                  refreshing: _loading,
                   onChanged: (_) => setState(() {}),
                   groups: _filterGroups(),
                   selected: {'origen': _originFilter},
