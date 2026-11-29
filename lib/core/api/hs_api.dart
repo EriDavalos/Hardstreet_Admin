@@ -1697,6 +1697,18 @@ class HsApi {
     {'action': 'reabrir-servicio', 'serviceId': serviceId},
   );
 
+  /// Agrega al paquete del cliente un servicio del catálogo que no estaba
+  /// incluido (el «servicio de último momento»). Queda al final, en estado
+  /// Pendiente y sin tocar el precio del paquete.
+  static Future<void> addPackageService({
+    required int purchasedPackageId,
+    required int serviceId,
+  }) => post('/api/admin/package-progress', {
+    'action': 'agregar-servicio',
+    'purchasedPackageId': purchasedPackageId,
+    'serviceId': serviceId,
+  });
+
   /// Cambia las observaciones (avance) y/o el ESTADO de un servicio.
   ///
   /// `statusId`: 1 Pendiente · 2 En proceso · 3 Entregado. Al pasar a un

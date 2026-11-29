@@ -218,16 +218,18 @@ Future<void> _openForm(WidgetTester tester) async {
   await _tap(tester, find.text('Nuevo paquete'));
 }
 
-/// Crea un servicio desde la pestaña Servicios del paquete y espera a que
-/// quede agregado al final de la lista.
+/// Crea un servicio desde el selector de la pestaña Servicios del paquete y
+/// espera a que quede agregado al final de la lista.
 Future<void> _addServiceNamed(WidgetTester tester, String name) async {
   await _tap(tester, find.text('Agregar servicio'));
+  await _tap(tester, find.byKey(const ValueKey('package-catalog-new-service')));
   await tester.enterText(
     find.widgetWithText(TextField, 'Nombre del servicio'),
     name,
   );
   await _tap(tester, find.text('Crear servicio'));
   await tester.pumpAndSettle();
+  await _tap(tester, find.byKey(const ValueKey('package-catalog-done')));
 }
 
 void main() {
@@ -243,8 +245,8 @@ void main() {
     expect(find.text('Datos'), findsOneWidget);
     expect(find.text('Servicios'), findsOneWidget);
 
-    // La pestaña Servicios ya NO lista el catálogo para seleccionar: parte
-    // vacía y se llena creando servicios con "Agregar servicio".
+    // La pestaña Servicios parte vacía; el catálogo se elige con "Agregar
+    // servicio" (y ahí mismo se pueden crear nuevos).
     await _tap(tester, find.text('Servicios'));
     expect(find.text('Sin servicios en el paquete'), findsOneWidget);
     expect(find.text('Agregar servicio'), findsOneWidget);
@@ -409,11 +411,18 @@ void main() {
     // Agregar un servicio nuevo sin salir de la personalización.
     await _tap(tester, find.text('Servicios'));
     await _tap(tester, find.text('Agregar servicio'));
+    // El selector muestra el catálogo y deja crear uno nuevo ahí mismo.
+    expect(find.text('Servicios del paquete'), findsOneWidget);
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('package-catalog-new-service')),
+    );
     await tester.enterText(
       find.widgetWithText(TextField, 'Nombre del servicio'),
       'Dron 4K',
     );
     await _tap(tester, find.text('Crear servicio'));
+    await _tap(tester, find.byKey(const ValueKey('package-catalog-done')));
 
     // El servicio entra al paquete al final (se ve en la lista Y en la vista
     // previa, que ya lo incluye).
@@ -424,5 +433,76 @@ void main() {
     );
     expect(find.text('1 servicio · arrastra para ordenar'), findsOneWidget);
     expect(catalog.any((s) => s['name'] == 'Dron 4K'), isTrue);
+  });
+
+  testWidgets('en Servicios el modal lista TODO el catálogo y deja crear uno '
+      'nuevo ahí mismo', (tester) async {
+    final catalog = <Map<String, dynamic>>[
+      {
+        'id': 1,
+        'name': 'Cobertura',
+        'description': 'Todo el evento',
+        'icon': 'material:videocam',
+        'url': '',
+      },
+      {
+        'id': 2,
+        'name': 'Álbum',
+        'description': '100 fotos editadas',
+        'icon': 'material:photo_library',
+        'url': '',
+      },
+    ];
+    final posts = <Map<String, dynamic>>[];
+    await _pumpPage(tester, services: catalog);
+    final previous = HsApi.client;
+    _installMock(posts: posts, services: catalog);
+    addTearDown(() => HsApi.client = previous);
+    await _openForm(tester);
+
+    // Datos mínimos para poder guardar el paquete.
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nombre'),
+      'Boda Catálogo',
+    );
+    final dropdowns = find.byType(DropdownButtonFormField<int>);
+    await _pick(tester, dropdowns.first, 'Gold');
+    await _pick(tester, dropdowns.at(1), 'Bodas');
+
+    await _tap(tester, find.text('Servicios'));
+    await _tap(tester, find.text('Agregar servicio'));
+
+    // El modal muestra los servicios que YA existían (antes solo abría el
+    // alta de uno nuevo).
+    expect(find.byKey(const ValueKey('catalog-service-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-service-2')), findsOneWidget);
+
+    // Se elige uno del catálogo…
+    await _tap(tester, find.byKey(const ValueKey('catalog-service-1')));
+    expect(find.textContaining('1 servicio en el paquete'), findsOneWidget);
+
+    // …y se crea otro en el MISMO modal.
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('package-catalog-new-service')),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nombre del servicio'),
+      'Dron 4K',
+    );
+    await _tap(tester, find.text('Crear servicio'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2 servicios en el paquete'), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog-service-3')), findsOneWidget);
+
+    await _tap(tester, find.byKey(const ValueKey('package-catalog-done')));
+    expect(find.byKey(const ValueKey('package-service-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('package-service-3')), findsOneWidget);
+
+    // Al guardar, los ids van en el orden de la lista.
+    await _tap(tester, find.text('Crear paquete'));
+    final create = posts.where((p) => p['name'] == 'Boda Catálogo').toList();
+    expect(create, hasLength(1));
+    expect((create.first['serviceIds'] as List).toList(), [1, 3]);
   });
 }

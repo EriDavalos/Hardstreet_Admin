@@ -19,6 +19,21 @@ void _installMockClient({
 }) {
   final now = DateTime.now();
   final agendaDay = DateTime(now.year, now.month, 15, 14, 30);
+  // Catálogo vivo del mock: se va llenando cuando el diálogo crea servicios.
+  final services = <Map<String, dynamic>>[
+    {
+      'id': 5,
+      'name': 'Cobertura en evento',
+      'description': 'Ya está en el paquete',
+    },
+    {'id': 10, 'name': 'Sesión previa', 'description': 'Ya está en el paquete'},
+    {
+      'id': 12,
+      'name': 'Álbum extra 30x30',
+      'description': 'Servicio de último momento',
+    },
+  ];
+  var nextServiceId = 13;
 
   HsApi.client = MockClient((request) async {
     final headers = {'content-type': 'application/json'};
@@ -98,6 +113,32 @@ void _installMockClient({
           ],
         }),
         200,
+        headers: headers,
+      );
+    }
+
+    // Catálogo de servicios para el «servicio de último momento».
+    if (path.endsWith('/api/services')) {
+      return http.Response(
+        jsonEncode({'services': services}),
+        200,
+        headers: headers,
+      );
+    }
+
+    // Alta de un servicio NUEVO desde el mismo modal.
+    if (path.endsWith('/api/admin/services') && request.method == 'POST') {
+      final body = (jsonDecode(request.body) as Map).cast<String, dynamic>();
+      posts.add(body);
+      final item = {
+        'id': nextServiceId++,
+        'name': (body['name'] ?? '').toString(),
+        'description': (body['description'] ?? '').toString(),
+      };
+      services.add(item);
+      return http.Response(
+        jsonEncode({'ok': true, 'item': item}),
+        201,
         headers: headers,
       );
     }
@@ -471,6 +512,71 @@ void main() {
     expect(completar, hasLength(1));
     expect(completar.first['serviceId'], 1);
     expect(completar.first['description'], 'Entrega de la galería completa');
+  });
+
+  testWidgets('se agrega al paquete un servicio de ÚLTIMO MOMENTO', (
+    tester,
+  ) async {
+    final posts = <Map<String, dynamic>>[];
+    await _pumpDialog(tester, posts: posts);
+
+    await _tap(tester, find.byKey(const ValueKey('add-package-service')));
+    expect(find.text('Agregar servicio al paquete'), findsOneWidget);
+
+    // El catálogo se ve COMPLETO: lo que ya está en el paquete aparece
+    // marcado y no se puede duplicar.
+    expect(find.byKey(const ValueKey('add-service-5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-service-10')), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-service-12')), findsOneWidget);
+    expect(find.text('Ya incluido'), findsNWidgets(2));
+
+    // Se busca en el catálogo y se agrega el que hace falta.
+    await tester.enterText(
+      find.byKey(const ValueKey('package-service-search')),
+      'extra',
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('add-service-12')), findsOneWidget);
+
+    await _tap(tester, find.byKey(const ValueKey('add-service-12')));
+
+    final agregados = posts
+        .where((p) => p['action'] == 'agregar-servicio')
+        .toList();
+    expect(agregados, hasLength(1));
+    expect(agregados.first['purchasedPackageId'], _vigenteId);
+    expect(agregados.first['serviceId'], 12);
+  });
+
+  testWidgets('un servicio NUEVO se crea y se agrega desde el mismo modal', (
+    tester,
+  ) async {
+    final posts = <Map<String, dynamic>>[];
+    await _pumpDialog(tester, posts: posts);
+
+    await _tap(tester, find.byKey(const ValueKey('add-package-service')));
+    await _tap(tester, find.byKey(const ValueKey('package-service-new')));
+
+    // El alta es el mismo formulario del módulo Servicios.
+    expect(find.text('Crear servicio'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nombre del servicio'),
+      'Servicio exprés',
+    );
+    await _tap(tester, find.text('Crear servicio'));
+
+    // Se crea en el catálogo y se suma al paquete sin salir del modal.
+    expect(
+      posts.any((p) => p['name'] == 'Servicio exprés'),
+      isTrue,
+      reason: 'se crea el servicio en el catálogo',
+    );
+    final agregados = posts
+        .where((p) => p['action'] == 'agregar-servicio')
+        .toList();
+    expect(agregados, hasLength(1));
+    expect(agregados.first['serviceId'], 13);
+    expect(find.text('Agregar servicio al paquete'), findsNothing);
   });
 
   testWidgets('un servicio pasa a «En proceso» con sus observaciones', (

@@ -64,6 +64,32 @@ void main() {
     const item = DriveItem(name: 'foto.jpg', isFolder: false);
 
     final thumb = drive.thumbSource(item);
-    expect(thumb, 'http://drive.test/thumb/XV/foto.jpg?w=320');
+    expect(thumb, 'http://drive.test/thumb/XV/foto.jpg?w=320&v=0-0');
+  });
+
+  test('la versión de la URL cambia al reemplazar el archivo', () {
+    final drive = DriveApiService(baseUrl: 'http://drive.test');
+    drive.path = const ['XV'];
+    final old = DriveItem(
+      name: 'foto.jpg',
+      isFolder: false,
+      size: 1024,
+      modified: DateTime.fromMillisecondsSinceEpoch(1000),
+    );
+    final fresh = DriveItem(
+      name: 'foto.jpg',
+      isFolder: false,
+      size: 2048,
+      modified: DateTime.fromMillisecondsSinceEpoch(2000),
+    );
+
+    // Misma ruta, pero la huella nueva renueva la caché del cliente.
+    expect(drive.thumbSource(old), contains('v=1000-1024'));
+    expect(drive.thumbSource(fresh), contains('v=2000-2048'));
+    expect(drive.thumbSource(old), isNot(drive.thumbSource(fresh)));
+    expect(
+      drive.fullSource(old, previewWidth: 1600),
+      isNot(drive.fullSource(fresh, previewWidth: 1600)),
+    );
   });
 }

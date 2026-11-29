@@ -31,6 +31,7 @@ import 'package:hardstreet_admin/widgets/hs_search_filter.dart';
 import 'package:hardstreet_admin/widgets/hs_toast.dart';
 import 'package:hardstreet_admin/modules/services/widgets/service_items_gallery.dart';
 import 'package:hardstreet_admin/modules/services/widgets/service_photos_sheet.dart';
+import 'package:hardstreet_admin/modules/services/widgets/service_form_dialog.dart';
 import 'package:hardstreet_admin/modules/drive/widgets/user_drive_dialog.dart';
 
 /// Estilo COMPACTO de las acciones de un servicio (dentro del administrador
@@ -4510,34 +4511,92 @@ class ClientPackagesDialogState extends State<ClientPackagesDialog> {
 
   Widget _servicesTab(ColorScheme scheme) {
     final services = _services;
-    if (services.isEmpty) {
-      return _emptyTab(
-        scheme,
-        Icons.checklist_rtl,
-        'Este paquete no tiene servicios registrados',
-      );
-    }
-    return ListView.builder(
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-      itemCount: services.length,
-      itemBuilder: (context, i) => _ServiceTile(
-        service: services[i],
-        canAdminister: _canAdminister,
-        busy: _busy,
-        onComplete: _completeService,
-        onReopen: _reopenService,
-        onNote: _editServiceNote,
-        onStatus: _markServiceInProcess,
-        onUrl: _editServiceUrl,
-        onShare: _editServiceShare,
-        onCopy: _copyServiceUrl,
-        onPhotos: _viewServicePhotos,
-        onNotify: _notifyPhotos,
-        onPickPhotos: _pickServicePhotos,
-        onReopenPrint: _reopenServicePrint,
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: Row(
+            children: [
+              const Icon(Icons.checklist_rtl, size: 16, color: _kBlue),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  services.isEmpty
+                      ? 'Servicios del paquete'
+                      : 'Servicios del paquete (${services.length})',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              // Servicio de ÚLTIMO MOMENTO: se suma al paquete ya comprado.
+              if (_canAdminister)
+                OutlinedButton.icon(
+                  key: const ValueKey('add-package-service'),
+                  onPressed: _busy ? null : _addServiceToPackage,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Agregar servicio'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: services.isEmpty
+              ? _emptyTab(
+                  scheme,
+                  Icons.checklist_rtl,
+                  'Este paquete no tiene servicios registrados.\n'
+                  'Usa «Agregar servicio» para sumar uno del catálogo.',
+                )
+              : ListView.builder(
+                  primary: false,
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  itemCount: services.length,
+                  itemBuilder: (context, i) => _ServiceTile(
+                    service: services[i],
+                    canAdminister: _canAdminister,
+                    busy: _busy,
+                    onComplete: _completeService,
+                    onReopen: _reopenService,
+                    onNote: _editServiceNote,
+                    onStatus: _markServiceInProcess,
+                    onUrl: _editServiceUrl,
+                    onShare: _editServiceShare,
+                    onCopy: _copyServiceUrl,
+                    onPhotos: _viewServicePhotos,
+                    onNotify: _notifyPhotos,
+                    onPickPhotos: _pickServicePhotos,
+                    onReopenPrint: _reopenServicePrint,
+                  ),
+                ),
+        ),
+      ],
     );
+  }
+
+  /// Agrega al paquete en foco un servicio del catálogo que no estaba
+  /// incluido: el «servicio de último momento». Se guarda al final del
+  /// paquete y en estado Pendiente; el panel se recarga para mostrarlo.
+  Future<void> _addServiceToPackage() async {
+    final id = _selectedId;
+    if (id == null || !_canAdminister || _busy) return;
+    final existing = _services
+        .map((s) => (s['serviceId'] as num?)?.toInt() ?? 0)
+        .where((s) => s > 0)
+        .toSet();
+    final added = await showHsModal<int>(
+      context: context,
+      builder: (_) =>
+          _AddPackageServiceDialog(purchasedPackageId: id, existing: existing),
+    );
+    if (added == null || !mounted) return;
+    await _reload(silent: true);
   }
 
   // ---------- Pestaña: calendario ----------
@@ -8050,6 +8109,389 @@ class _ServiceShareDialogState extends State<_ServiceShareDialog> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Selector del «servicio de último momento»: muestra TODO el catálogo y suma
+/// al paquete los servicios que todavía no tenía.
+///
+/// Los servicios que YA están en el paquete también se listan, marcados «Ya
+/// incluido» (no se pueden duplicar). Al tocar uno disponible se agrega al
+/// final (estado Pendiente) y el diálogo se cierra con su id. Desde el mismo
+/// diálogo se pueden crear servicios nuevos en el catálogo.
+class _AddPackageServiceDialog extends StatefulWidget {
+  const _AddPackageServiceDialog({
+    required this.purchasedPackageId,
+    required this.existing,
+  });
+
+  final int purchasedPackageId;
+
+  /// Ids del catálogo que ya forman parte del paquete.
+  final Set<int> existing;
+
+  @override
+  State<_AddPackageServiceDialog> createState() =>
+      _AddPackageServiceDialogState();
+}
+
+class _AddPackageServiceDialogState extends State<_AddPackageServiceDialog> {
+  final TextEditingController _search = TextEditingController();
+  List<Map<String, dynamic>> _catalog = const [];
+  bool _loading = true;
+  String? _error;
+  int _savingId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await HsApi.services();
+      if (!mounted) return;
+      setState(() {
+        _catalog = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo cargar el catálogo de servicios';
+        _loading = false;
+      });
+    }
+  }
+
+  /// Todo el catálogo que coincide con la búsqueda. Los que ya están en el
+  /// paquete también aparecen (marcados «Ya incluido»), para que el
+  /// administrador vea lo que el cliente ya tenía y lo que puede sumar.
+  List<Map<String, dynamic>> get _visible {
+    final q = _search.text.trim().toLowerCase();
+    return _catalog.where((s) {
+      final id = (s['id'] as num?)?.toInt() ?? 0;
+      if (id == 0) return false;
+      if (q.isEmpty) return true;
+      return '${s['name'] ?? ''} ${s['description'] ?? ''}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
+  }
+
+  Future<void> _add(Map<String, dynamic> service) async {
+    if (_savingId != 0) return;
+    final id = (service['id'] as num).toInt();
+    if (widget.existing.contains(id)) return;
+    setState(() {
+      _savingId = id;
+      _error = null;
+    });
+    try {
+      await HsApi.addPackageService(
+        purchasedPackageId: widget.purchasedPackageId,
+        serviceId: id,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(id);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _savingId = 0;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No se pudo agregar el servicio';
+        _savingId = 0;
+      });
+    }
+  }
+
+  /// Crea un servicio NUEVO en el catálogo sin salir del diálogo y, al
+  /// volver, lo agrega al paquete. Reutiliza el mismo formulario del módulo
+  /// Servicios (el que también usa la personalización de paquetes).
+  Future<void> _createService() async {
+    if (_savingId != 0) return;
+    final before = _catalog.map((s) => (s['id'] as num).toInt()).toSet();
+    final created = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => const ServiceFormDialog(),
+    );
+    if (created != true || !mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    List<Map<String, dynamic>> list;
+    try {
+      list = await HsApi.services();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'El servicio se creó, pero no se pudo actualizar el catálogo';
+      });
+      return;
+    }
+    if (!mounted) return;
+    Map<String, dynamic>? fresh;
+    for (final s in list) {
+      final id = (s['id'] as num?)?.toInt() ?? 0;
+      if (id > 0 && !before.contains(id) && !widget.existing.contains(id)) {
+        fresh = s;
+        break;
+      }
+    }
+    setState(() {
+      _catalog = list;
+      _loading = false;
+    });
+    if (fresh != null) await _add(fresh);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final visible = _visible;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 0),
+      contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      actionsPadding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      title: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.brand.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.playlist_add, size: 20, color: AppColors.brand),
+          ),
+          const SizedBox(width: 11),
+          const Expanded(
+            child: Text(
+              'Agregar servicio al paquete',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 470,
+        height: 410,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Se sumará al final del paquete y en estado Pendiente. '
+              'El precio del paquete no cambia. Los servicios que ya forman '
+              'parte del paquete aparecen como «Ya incluido».',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('package-service-search'),
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Buscar en el catálogo…',
+                prefixIcon: Icon(Icons.search, size: 20),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : visible.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Text(
+                          _catalog.isEmpty
+                              ? 'El catálogo no tiene servicios activos.\n'
+                                    'Crea uno con «Nuevo servicio».'
+                              : 'Ningún servicio del catálogo coincide con '
+                                    'la búsqueda.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      primary: false,
+                      itemCount: visible.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, i) =>
+                          _serviceRow(scheme, visible[i]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          key: const ValueKey('package-service-new'),
+          onPressed: _savingId == 0 ? _createService : null,
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Nuevo servicio'),
+        ),
+        TextButton(
+          onPressed: _savingId == 0 ? () => Navigator.of(context).pop() : null,
+          child: const Text('Cancelar'),
+        ),
+      ],
+    );
+  }
+
+  Widget _serviceRow(ColorScheme scheme, Map<String, dynamic> s) {
+    final id = (s['id'] as num).toInt();
+    final name = (s['name'] ?? '').toString();
+    final description = (s['description'] ?? '').toString().trim();
+    final included = widget.existing.contains(id);
+    final saving = _savingId == id;
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(
+        alpha: included ? .12 : .24,
+      ),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: ValueKey('add-service-$id'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: !included && _savingId == 0 ? () => _add(s) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.brand.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.miscellaneous_services_outlined,
+                  size: 17,
+                  color: AppColors.brand,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: included ? scheme.onSurfaceVariant : null,
+                      ),
+                    ),
+                    if (description.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Text(
+                          description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (included)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(alpha: .7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline,
+                        size: 13,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Ya incluido',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (saving)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(
+                  Icons.add_circle_outline,
+                  size: 20,
+                  color: AppColors.brand,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

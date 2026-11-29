@@ -131,6 +131,18 @@ class DriveApiService extends DriveBase {
         '${q.isEmpty ? '' : '?$q'}';
   }
 
+  /// Huella del archivo para la URL (`mtime-tamaño`).
+  ///
+  /// Cambia cuando se REEMPLAZA un archivo con el mismo nombre. Sin esto la
+  /// URL sería idéntica y el cliente (ImageCache de Flutter, caché del
+  /// navegador o un proxy) seguiría mostrando la miniatura/preview viejos
+  /// aunque el servidor ya tenga la imagen nueva.
+  String _versionOf(DriveItem item) {
+    final ms = item.modified?.millisecondsSinceEpoch ?? 0;
+    final size = item.size ?? 0;
+    return '$ms-$size';
+  }
+
   /// Versión PREVIEW para el visor: 1600px (~400-800 KB en vez de 10 MB).
   ///
   /// `/thumb` no exige permiso, pero SÍ necesita saber de quién es la ruta: el
@@ -142,7 +154,8 @@ class DriveApiService extends DriveBase {
     if (previewWidth == null) return absolutePathOf(item);
     final q = _apikeyQuery;
     return '$base/thumb/${[...path, item.name].join('/')}'
-        '?w=$previewWidth&q=80${q.isEmpty ? '' : '&$q'}';
+        '?w=$previewWidth&q=80&v=${_versionOf(item)}'
+        '${q.isEmpty ? '' : '&$q'}';
   }
 
   /// REPRODUCCIÓN en el visor: un vídeo de más de 50 MB se pide en CALIDAD
@@ -165,7 +178,7 @@ class DriveApiService extends DriveBase {
   String thumbSource(DriveItem item, {int width = 320}) {
     final q = _apikeyQuery;
     return '$base/thumb/${[...path, item.name].join('/')}?w=$width'
-        '${q.isEmpty ? '' : '&$q'}';
+        '&v=${_versionOf(item)}${q.isEmpty ? '' : '&$q'}';
   }
 
   /// El servidor del drive saca el PRIMER FOTOGRAMA de un vídeo (`/thumb` con

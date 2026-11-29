@@ -2279,31 +2279,28 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
     if (_fieldsScroll.hasClients) _fieldsScroll.jumpTo(0);
   }
 
-  /// Abre el diálogo de NUEVO servicio y, al crearlo, refresca el catálogo y
-  /// lo agrega AL FINAL de la lista del paquete.
+  /// Abre el SELECTOR de servicios del catálogo (con buscador) y deja crear
+  /// uno nuevo ahí mismo. Al aceptar, conserva los elegidos en su orden y
+  /// suma los nuevos al final.
   Future<void> _addService() async {
-    final created = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => const ServiceFormDialog(),
-    );
-    if (created != true || !mounted) return;
-    final before = _services.map((s) => (s['id'] as num).toInt()).toSet();
-    try {
-      final list = await HsApi.services();
-      if (!mounted) return;
-      setState(() {
-        _services = list;
-        for (final s in list) {
-          final id = (s['id'] as num).toInt();
-          if (!before.contains(id) && !_serviceIds.contains(id)) {
-            _serviceIds.add(id);
-          }
-        }
-      });
-    } catch (_) {
-      // Sin catálogo actualizado el diálogo sigue siendo utilizable.
-    }
+    final result =
+        await showHsModal<
+          ({List<int> ids, List<Map<String, dynamic>> catalog})
+        >(
+          context: context,
+          barrierDismissible: true,
+          builder: (_) => _PackageServicePickerDialog(
+            catalog: _services,
+            initialIds: List.of(_serviceIds),
+          ),
+        );
+    if (result == null || !mounted) return;
+    setState(() {
+      _services = result.catalog;
+      _serviceIds
+        ..clear()
+        ..addAll(result.ids);
+    });
   }
 
   /// Busca un servicio del catálogo por id (para pintar nombre e icono).
@@ -2966,8 +2963,8 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
   }
 
   /// Contenido de la pestaña Servicios: los servicios DEL PAQUETE, en su
-  /// orden. Se agregan creándolos con "Agregar servicio" y se ordenan
-  /// arrastrando el asa de cada fila.
+  /// orden. Se agregan eligiéndolos del catálogo (o creándolos) con
+  /// "Agregar servicio" y se ordenan arrastrando el asa de cada fila.
   Widget _servicesSection(ColorScheme scheme) {
     return FormSection(
       label: 'Servicios incluidos',
@@ -3010,7 +3007,7 @@ class _PackageFormDialogState extends State<_PackageFormDialog> {
               ),
               child: Text(
                 'Este paquete todavía no incluye servicios. Usa '
-                '"Agregar servicio" para crear el primero.',
+                '"Agregar servicio" para elegir el primero.',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: scheme.onSurfaceVariant,
@@ -3160,6 +3157,346 @@ class _ServiceOrderTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Selector de servicios para PERSONALIZAR un paquete: muestra TODO el
+/// catálogo (con buscador), deja marcar los que llevará el paquete y crear un
+/// servicio nuevo sin salir del diálogo.
+///
+/// Los que ya están en el paquete salen marcados: tocarlos los quita. Al
+/// aceptar devuelve los ids EN SU ORDEN y el catálogo actualizado (para que el
+/// formulario pinte también los servicios recién creados).
+class _PackageServicePickerDialog extends StatefulWidget {
+  const _PackageServicePickerDialog({
+    required this.catalog,
+    required this.initialIds,
+  });
+
+  final List<Map<String, dynamic>> catalog;
+  final List<int> initialIds;
+
+  @override
+  State<_PackageServicePickerDialog> createState() =>
+      _PackageServicePickerDialogState();
+}
+
+class _PackageServicePickerDialogState
+    extends State<_PackageServicePickerDialog> {
+  final TextEditingController _search = TextEditingController();
+  late List<Map<String, dynamic>> _catalog;
+  late final List<int> _ids;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _catalog = List.of(widget.catalog);
+    _ids = List.of(widget.initialIds);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// Todo el catálogo que coincide con la búsqueda, incluidos los que ya
+  /// están en el paquete (marcados).
+  List<Map<String, dynamic>> get _visible {
+    final q = _search.text.trim().toLowerCase();
+    return _catalog.where((s) {
+      final id = (s['id'] as num?)?.toInt() ?? 0;
+      if (id == 0) return false;
+      if (q.isEmpty) return true;
+      return '${s['name'] ?? ''} ${s['description'] ?? ''}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
+  }
+
+  void _toggle(int id) {
+    setState(() {
+      if (!_ids.remove(id)) _ids.add(id);
+    });
+  }
+
+  /// Crea un servicio NUEVO en el catálogo y lo deja marcado en el paquete,
+  /// sin cerrar este selector.
+  Future<void> _createService() async {
+    if (_loading) return;
+    final before = _catalog.map((s) => (s['id'] as num).toInt()).toSet();
+    final created = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => const ServiceFormDialog(),
+    );
+    if (created != true || !mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    List<Map<String, dynamic>> list;
+    try {
+      list = await HsApi.services();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'El servicio se creó, pero no se pudo actualizar el catálogo';
+      });
+      return;
+    }
+    if (!mounted) return;
+    var newId = 0;
+    for (final s in list) {
+      final id = (s['id'] as num?)?.toInt() ?? 0;
+      if (id > 0 && !before.contains(id)) {
+        newId = id;
+        break;
+      }
+    }
+    setState(() {
+      _catalog = list;
+      _loading = false;
+      _search.clear();
+      if (newId > 0 && !_ids.contains(newId)) _ids.add(newId);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final visible = _visible;
+    final count = _ids.length;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 0),
+      contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      actionsPadding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      title: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.brand.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              Icons.playlist_add_check,
+              size: 20,
+              color: AppColors.brand,
+            ),
+          ),
+          const SizedBox(width: 11),
+          const Expanded(
+            child: Text(
+              'Servicios del paquete',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 470,
+        height: 410,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              count == 0
+                  ? 'Elige los servicios del catálogo. Se agregan al final '
+                        'del paquete y puedes ordenarlos después.'
+                  : '$count ${count == 1 ? 'servicio' : 'servicios'} en el '
+                        'paquete. Toca uno para agregarlo o quitarlo.',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('package-catalog-search'),
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Buscar en el catálogo…',
+                prefixIcon: Icon(Icons.search, size: 20),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : visible.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Text(
+                          _catalog.isEmpty
+                              ? 'El catálogo no tiene servicios activos.\n'
+                                    'Crea uno con «Nuevo servicio».'
+                              : 'Ningún servicio del catálogo coincide con '
+                                    'la búsqueda.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      primary: false,
+                      itemCount: visible.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, i) =>
+                          _serviceRow(scheme, visible[i]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          key: const ValueKey('package-catalog-new-service'),
+          onPressed: _loading ? null : _createService,
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Nuevo servicio'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const ValueKey('package-catalog-done'),
+          onPressed: () => Navigator.of(context).pop((
+            ids: List<int>.of(_ids),
+            catalog: List<Map<String, dynamic>>.of(_catalog),
+          )),
+          child: const Text('Listo'),
+        ),
+      ],
+    );
+  }
+
+  Widget _serviceRow(ColorScheme scheme, Map<String, dynamic> s) {
+    final id = (s['id'] as num).toInt();
+    final name = (s['name'] ?? '').toString();
+    final description = (s['description'] ?? '').toString().trim();
+    final selected = _ids.contains(id);
+    return Material(
+      color: selected
+          ? AppColors.brand.withValues(alpha: .08)
+          : scheme.surfaceContainerHighest.withValues(alpha: .24),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: ValueKey('catalog-service-$id'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: _loading ? null : () => _toggle(id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.brand.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  serviceIconOf((s['icon'] ?? '').toString()),
+                  size: 17,
+                  color: AppColors.brand,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (description.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Text(
+                          description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (selected)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.brand.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check, size: 13, color: AppColors.brand),
+                      const SizedBox(width: 3),
+                      Text(
+                        'Incluido',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.brand,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Icon(
+                  Icons.add_circle_outline,
+                  size: 20,
+                  color: AppColors.brand,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
